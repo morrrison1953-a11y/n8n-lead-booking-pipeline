@@ -1,0 +1,27 @@
+[
+  {
+    "event_type": "missed_call",
+    "name": "Mark Carter",
+    "phone": "+1 (512) 555-0148",
+    "service": "Emergency HVAC Repair",
+    "voicemail_transcript": "AC unit stopped cooling in Austin, need someone tomorrow morning if possible.",
+    "timezone": "America/Chicago"
+  },
+  {
+    "event_type": "web_form",
+    "name": "Sarah Jenkins",
+    "email": "sarah.j@example.com",
+    "phone": "+44 7700 900123",
+    "service": "Bathroom Plumbing Quote",
+    "message": "Looking for a quote on replacing two bathroom mixers next week.",
+    "timezone": "Europe/London"
+  },
+  {
+    "event_type": "web_form",
+    "name": "Promo Bot",
+    "email": "sales@seo-spam.example",
+    "service": "SEO Services",
+    "message": "We can rank your plumbing website #1 on Google in 7 days.",
+    "timezone": "America/New_York"
+  }
+]

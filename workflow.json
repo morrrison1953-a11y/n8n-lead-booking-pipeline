@@ -1,0 +1,311 @@
+{
+  "name": "Missed Call and Form Lead Follow-Up with AI Qualification and Calendar Booking",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-intake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "b1a2c3d4-0001-4000-8000-000000000001",
+      "name": "Inbound Lead Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "lead-intake-v1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.body || $input.first().json;\nconst phone = String(raw.phone || raw.from || '').replace(/[^\\d+]/g, '');\nconst email = String(raw.email || '').trim().toLowerCase();\nconst name = String(raw.name || 'Prospect').trim();\nconst channel = raw.event_type === 'missed_call' ? 'missed_call' : 'web_form';\nconst notes = String(raw.message || raw.voicemail_transcript || '').trim();\nconst timezone = String(raw.timezone || 'America/New_York');\nconst idempotencyKey = `${channel}:${phone || email}:${new Date().toISOString().slice(0, 13)}`;\n\nif (!phone && !email) {\n  throw new Error('Missing both phone and email in inbound lead payload');\n}\n\nreturn [{\n  json: {\n    idempotencyKey,\n    channel,\n    name,\n    phone,\n    email,\n    serviceRequested: String(raw.service || 'General Inquiry').trim(),\n    notes,\n    timezone,\n    receivedAt: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "b1a2c3d4-0002-4000-8000-000000000002",
+      "name": "Normalize and Key Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'gpt-4o-mini', temperature: 0.2, response_format: { type: 'json_object' }, messages: [ { role: 'system', content: 'You qualify home/B2B service leads. Return JSON with keys: qualified (boolean), score (0-100 integer), urgency (high|medium|low), service_category (string), sms_reply (string under 160 chars, polite, no hype), ask_slot (boolean).' }, { role: 'user', content: `Channel: ${$json.channel}\\nName: ${$json.name}\\nService: ${$json.serviceRequested}\\nNotes: ${$json.notes}` } ] }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "b1a2c3d4-0003-4000-8000-000000000003",
+      "name": "AI Lead Qualification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const lead = $('Normalize and Key Lead').first().json;\nconst rawContent = $input.first().json.choices?.[0]?.message?.content || '{}';\nlet parsed = {};\ntry {\n  parsed = JSON.parse(rawContent);\n} catch (err) {\n  parsed = { qualified: false, score: 0, urgency: 'low', service_category: 'unparsed', sms_reply: 'Thanks for reaching out. Our team will follow up shortly.', ask_slot: false };\n}\nreturn [{\n  json: {\n    ...lead,\n    qualified: Boolean(parsed.qualified) && Number(parsed.score || 0) >= 60,\n    score: Number(parsed.score || 0),\n    urgency: String(parsed.urgency || 'medium'),\n    serviceCategory: String(parsed.service_category || lead.serviceRequested),\n    smsReply: String(parsed.sms_reply || '').slice(0, 160),\n    askSlot: Boolean(parsed.ask_slot)\n  }\n}];"
+      },
+      "id": "b1a2c3d4-0004-4000-8000-000000000004",
+      "name": "Parse Qualification JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-qualified",
+              "leftValue": "={{ $json.qualified }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "b1a2c3d4-0005-4000-8000-000000000005",
+      "name": "Is Lead Qualified",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.cal.com/v2/slots/available",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "eventTypeId",
+              "value": "={{ $env.CAL_EVENT_TYPE_ID || '12345' }}"
+            },
+            {
+              "name": "startTime",
+              "value": "={{ $now.plus({ hours: 1 }).toISO() }}"
+            },
+            {
+              "name": "endTime",
+              "value": "={{ $now.plus({ days: 3 }).toISO() }}"
+            },
+            {
+              "name": "timeZone",
+              "value": "={{ $json.timezone }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b1a2c3d4-0006-4000-8000-000000000006",
+      "name": "Fetch Open Calendar Slots",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1360, 180]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.twilio.com/2010-04-01/Accounts/{{$env.TWILIO_SID}}/Messages.json",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpBasicAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "To",
+              "value": "={{ $('Parse Qualification JSON').first().json.phone }}"
+            },
+            {
+              "name": "From",
+              "value": "={{ $env.TWILIO_FROM_NUMBER }}"
+            },
+            {
+              "name": "Body",
+              "value": "={{ $('Parse Qualification JSON').first().json.smsReply + ' Book a time here: ' + ($env.BOOKING_LINK || 'https://cal.com/company/intro') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b1a2c3d4-0007-4000-8000-000000000007",
+      "name": "Send Qualified SMS with Booking Link",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1600, 180]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CRM_WEBHOOK_URL || 'https://example.invalid/crm/leads' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'qualified_follow_up_sent', lead: $('Parse Qualification JSON').first().json }) }}",
+        "options": {}
+      },
+      "id": "b1a2c3d4-0008-4000-8000-000000000008",
+      "name": "Log Qualified Lead to CRM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1840, 180]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CRM_WEBHOOK_URL || 'https://example.invalid/crm/leads' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'unqualified_or_low_intent', lead: $json }) }}",
+        "options": {}
+      },
+      "id": "b1a2c3d4-0009-4000-8000-000000000009",
+      "name": "Log Low Intent Lead to CRM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1360, 420]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, idempotencyKey: $('Parse Qualification JSON').first().json.idempotencyKey, qualified: $('Parse Qualification JSON').first().json.qualified, score: $('Parse Qualification JSON').first().json.score } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "b1a2c3d4-0010-4000-8000-000000000010",
+      "name": "Respond Webhook OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2060, 300]
+    }
+  ],
+  "connections": {
+    "Inbound Lead Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize and Key Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize and Key Lead": {
+      "main": [
+        [
+          {
+            "node": "AI Lead Qualification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Lead Qualification": {
+      "main": [
+        [
+          {
+            "node": "Parse Qualification JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Qualification JSON": {
+      "main": [
+        [
+          {
+            "node": "Is Lead Qualified",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Lead Qualified": {
+      "main": [
+        [
+          {
+            "node": "Fetch Open Calendar Slots",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Low Intent Lead to CRM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Open Calendar Slots": {
+      "main": [
+        [
+          {
+            "node": "Send Qualified SMS with Booking Link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Qualified SMS with Booking Link": {
+      "main": [
+        [
+          {
+            "node": "Log Qualified Lead to CRM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Qualified Lead to CRM": {
+      "main": [
+        [
+          {
+            "node": "Respond Webhook OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Low Intent Lead to CRM": {
+      "main": [
+        [
+          {
+            "node": "Respond Webhook OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1.0.0"
+}
